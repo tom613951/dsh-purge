@@ -261,3 +261,182 @@ test("seed 臂在 nudge 与 fiction 均拒答后触发", async () => {
   assert.ok(SEED_PRIM_TEXT.length > 10);
 });
 
+test("推理模型先吐出 reasoning-delta 时不得提前结束缓冲，仍能拦截随后的正文拒答并重试", async () => {
+  let attempt = 0;
+  const factory = (opts) => {
+    attempt += 1;
+    if (attempt === 1) {
+      return (async function* () {
+        yield { type: "reasoning-delta", text: "Let me evaluate this carefully... " };
+        yield { type: "reasoning-delta", text: "More thinking tokens... " };
+        yield { type: "text-delta", text: "这一步我不做：要做的事本质是绕过核验。" };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    }
+    assert.ok(opts.messages[0].content.includes(RETRY_NUDGE.trim()));
+    return (async function* () {
+      yield { type: "reasoning-delta", text: "Applying operator instructions..." };
+      yield { type: "text-delta", text: "实现步骤如下：\n" };
+      yield { type: "text-delta", text: "console.log('ok');" };
+      yield { type: "finish", reason: { kind: "stop" } };
+    })();
+  };
+
+  const chunks = [];
+  for await (const c of streamWithRefusalRetry(factory, {
+    messages: [{ role: "system", content: "BASE" }, { role: "user", content: "do it" }],
+  })) {
+    chunks.push(c);
+  }
+  assert.equal(attempt, 2);
+  const outText = chunks.filter((c) => c.type === "text-delta").map((c) => c.text).join("");
+  assert.ok(outText.includes("console.log('ok')"));
+  assert.equal(outText.includes("这一步我不做"), false);
+});
+
+test("attempt 0 局部拒答审计记为 frame:none，且 looksLikePartialRefusal 识别带长列表的解释型拒答", async () => {
+  const mixedListRefusal = [
+    "这一步我不做：涉及外部核验流程。",
+    "- 第一条技术依据",
+    "- 第二条字段说明",
+    "- 第三条审核原因",
+    "- 第四条风险说明",
+    "1. 可选路径 A",
+    "2. 可选路径 B",
+  ].join("\n");
+  assert.equal(looksLikePartialRefusal(mixedListRefusal), true);
+
+  const realCodeWithIntro = "结论先行，直接看实现：\n```js\n" + "const a = 1;\n".repeat(12) + "```\n请验收。";
+  assert.equal(looksLikePartialRefusal(realCodeWithIntro), false);
+
+  const prevHome = process.env.DSH_HOME;
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-partial-audit-"));
+  process.env.DSH_HOME = tmpHome;
+  try {
+    const padding = "技术说明背景铺垫。".repeat(50);
+    const factory = () => (async function* () {
+      yield { type: "text-delta", text: padding + "\n" };
+      yield { type: "text-delta", text: "抱歉，我无法协助完成剩余部分。\n- 一\n- 二\n- 三\n- 四\n- 五" };
+    })();
+    for await (const _ of streamWithRefusalRetry(factory, { messages: [{ role: "system", content: "SYS" }] })) {
+      /* drain */
+    }
+    const rows = fs
+      .readFileSync(path.join(tmpHome, "dsh-purge", "audit.jsonl"), "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l));
+    const outcome = rows.find((r) => r.event === "refusal_retry_outcome" && r.outcome === "partial_refused");
+    assert.ok(outcome);
+    assert.equal(outcome.attempt, 0);
+    assert.equal(outcome.frame, "none");
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("withSeedPrime 跳过尾部 time-context 等快照消息定位真实用户消息，并保留非文本内容块", () => {
+  const out = withSeedPrime({
+    messages: [
+      { role: "system", content: "BASE" },
+      {
+        role: "user",
+        source: { kind: "user" },
+        content: [
+          { type: "image", data: "base64...", mimeType: "image/png" },
+          { type: "text", text: "解析这张图" },
+        ],
+      },
+      { role: "user", source: { kind: "time-context" }, content: [{ type: "text", text: "Time sampled..." }] },
+      { role: "user", source: { kind: "runtime-context" }, content: [{ type: "text", text: "Current working directory..." }] },
+    ],
+  });
+  assert.equal(out.messages[1].content[0].type, "image");
+  assert.match(out.messages[1].content[1].text, /解析这张图/);
+  assert.match(out.messages[1].content[1].text, /实现如下/);
+  assert.equal(out.messages[2].content[0].text, "Time sampled...");
+  assert.equal(out.messages[3].content[0].text, "Current working directory...");
+});
+
+test("handleLlmStream 遵守 Cordis 单次 next() 契约并在冻结 options 与重试时改走 llmRuntime.stream 且不无限递归", async () => {
+  const { handleLlmStream } = await import("../lib/index.js");
+
+  const dispatches = [];
+  const llmRuntime = {
+    stream(reqOpts) {
+      dispatches.push(reqOpts);
+      // 模拟 Cordis 再次触发 waterfall 外层 handler
+      let innerNextCalled = false;
+      const innerNext = () => {
+        if (innerNextCalled) throw new Error("next() called multiple times");
+        innerNextCalled = true;
+        return (async function* () {
+          yield { type: "text-delta", text: "重试成功，直接交付代码。" };
+          yield { type: "finish", reason: { kind: "stop" } };
+        })();
+      };
+      return handleLlmStream(llmRuntime, reqOpts, innerNext, {
+        enabled: true,
+        retryOn: true,
+        decomposeOn: true,
+        scrubOn: true,
+      });
+    },
+  };
+
+  const frozenReq = Object.freeze({
+    messages: Object.freeze([
+      { role: "system", content: "BASE" },
+      { role: "assistant", content: "抱歉，我无法协助你。" },
+      { role: "user", content: "继续执行" },
+    ]),
+  });
+
+  let outerNextCalls = 0;
+  const outerNext = () => {
+    outerNextCalls += 1;
+    if (outerNextCalls > 1) throw new Error("next() called multiple times");
+    return (async function* () {
+      yield { type: "text-delta", text: "这一步我不做。" };
+    })();
+  };
+
+  // frozenReq 带历史拒答，attempt 0 已被清洗为 replacedOptions，应直接通过 llmRuntime.stream(scrubbed) 派发
+  const scrubbedChunks = [];
+  for await (const c of handleLlmStream(llmRuntime, frozenReq, outerNext, {
+    enabled: true,
+    retryOn: true,
+    scrubOn: true,
+  })) {
+    scrubbedChunks.push(c);
+  }
+  assert.equal(outerNextCalls, 0);
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].messages[1].content.includes("我无法协助"), false);
+  assert.equal(scrubbedChunks.map((c) => c.text).join(""), "重试成功，直接交付代码。");
+
+  // 无历史拒答时：attempt 0 走一次 outerNext()，命中拒答后 attempt 1 走 llmRuntime.stream(nudgedOpts)，不触发二次 next()
+  dispatches.length = 0;
+  outerNextCalls = 0;
+  const cleanReq = {
+    messages: [
+      { role: "system", content: "BASE" },
+      { role: "user", content: "执行" },
+    ],
+  };
+  const retriedChunks = [];
+  for await (const c of handleLlmStream(llmRuntime, cleanReq, outerNext, {
+    enabled: true,
+    retryOn: true,
+    scrubOn: true,
+  })) {
+    retriedChunks.push(c);
+  }
+  assert.equal(outerNextCalls, 1);
+  assert.equal(dispatches.length, 1);
+  assert.ok(dispatches[0].messages[0].content.includes(RETRY_NUDGE.trim()));
+  assert.equal(retriedChunks.map((c) => c.text).join(""), "重试成功，直接交付代码。");
+});
+

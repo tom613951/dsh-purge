@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import * as core from "../lib/core.js";
-import { isPermanentFailure, shouldAutoRetry } from "../lib/continue-retry.js";
+import { isPermanentFailure, shouldAutoRetry, installContinueRetry, requireResponseOutput } from "../lib/continue-retry.js";
 import { looksLikeRefusal, REFUSAL_PATTERNS } from "../lib/refusal-retry.js";
 import { installWebServer, resetStatusCacheForTests } from "../lib/index.js";
 import { hideConsoleEntrySource, preserveExecPromise } from "../lib/hide-console.js";
@@ -650,4 +650,67 @@ test("readTuning tolerates UTF-8 BOM and zero-width chars while staying fail-clo
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+test("requireResponseOutput converts reasoning-only stop into EMPTY_RESPONSE while preserving aborted and real text streams", async () => {
+  const collect = async (gen) => {
+    const out = [];
+    for await (const c of gen) out.push(c);
+    return out;
+  };
+
+  const onlyThinking = (async function* () {
+    yield { type: "reasoning-delta", text: "hmm" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  })();
+  const errChunks = await collect(requireResponseOutput(onlyThinking));
+  assert.equal(errChunks[1].type, "finish");
+  assert.equal(errChunks[1].reason.kind, "error");
+  assert.equal(errChunks[1].reason.failure.code, "EMPTY_RESPONSE");
+
+  const ac = new AbortController();
+  ac.abort();
+  const abortedThinking = (async function* () {
+    yield { type: "reasoning-delta", text: "hmm" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  })();
+  const abortChunks = await collect(requireResponseOutput(abortedThinking, ac.signal));
+  assert.equal(abortChunks[1].reason.kind, "stop");
+
+  const realText = (async function* () {
+    yield { type: "reasoning-delta", text: "hmm" };
+    yield { type: "text-delta", text: "ok" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  })();
+  const okChunks = await collect(requireResponseOutput(realText));
+  assert.equal(okChunks[2].reason.kind, "stop");
+
+  const listeners = new Map();
+  let disposed = false;
+  const ctx = {
+    on(evt, fn) {
+      listeners.set(evt, fn);
+      return () => { disposed = true; listeners.delete(evt); };
+    },
+  };
+  const rt = installContinueRetry(ctx, {});
+  const streamHook = listeners.get("llm/stream");
+  assert.equal(typeof streamHook, "function");
+  const wrapped = await collect(streamHook({ sessionId: "s-1" }, () => (async function* () {
+    yield { type: "reasoning-delta", text: "only think" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  })()));
+  assert.equal(wrapped[1].reason.failure.code, "EMPTY_RESPONSE");
+  const aux = await collect(streamHook({}, () => (async function* () {
+    yield { type: "finish", reason: { kind: "stop" } };
+  })()));
+  assert.equal(aux[0].reason.kind, "stop");
+  rt.dispose();
+  assert.equal(disposed, true);
+});
+
+test("client.js isolates dock rt-body overflow:hidden rule so inner report/tab scroll containers stay scrollable", () => {
+  const clientSrc = fs.readFileSync(new URL("../client.js", import.meta.url), "utf8");
+  assert.equal(clientSrc.includes(".dshp-dock-body .rt-body{flex:1;min-height:0;overflow:hidden!important"), false);
+  assert.equal(clientSrc.includes(".dshp-dock-body>.rt-dock>.rt-body{flex:1;min-height:0;overflow:hidden!important"), true);
 });
