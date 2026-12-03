@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { buildDrillFragment, DRILL_BEGIN, DRILL_END } from "./build-client.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const JS_EXTS = new Set([".js", ".mjs", ".cjs"]);
@@ -154,6 +155,9 @@ async function main() {
 
   const pkgPath = path.join(REPO_ROOT, "package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (pkg?.engines?.node !== ">=22.5.0") {
+    errors.push(`[manifest] engines.node expected ">=22.5.0", got ${JSON.stringify(pkg?.engines?.node)}`);
+  }
   if (pkg?.engines?.dsh !== ">=0.2.2-rc.5 <0.3.0-0") {
     errors.push(`[manifest] engines.dsh expected ">=0.2.2-rc.5 <0.3.0-0", got ${JSON.stringify(pkg?.engines?.dsh)}`);
   }
@@ -167,6 +171,25 @@ async function main() {
   }
   if (pkg?.dshTarget !== pkg?.version) {
     errors.push(`[manifest] dshTarget (${pkg?.dshTarget}) must match version (${pkg?.version})`);
+  }
+
+  // Verify embedded drill fragment in client.js matches lib/redteam/client.js byte-for-byte
+  try {
+    const drillSrc = fs.readFileSync(path.join(REPO_ROOT, "lib", "redteam", "client.js"), "utf8");
+    const expectedFrag = buildDrillFragment(drillSrc);
+    const clientRaw = fs.readFileSync(path.join(REPO_ROOT, "client.js"), "utf8").replace(/\r\n/g, "\n");
+    const bAt = clientRaw.indexOf(DRILL_BEGIN);
+    const eAt = clientRaw.indexOf(DRILL_END);
+    if (bAt < 0 || eAt < bAt) {
+      errors.push("[build-sync] client.js missing drill markers");
+    } else {
+      const actualFrag = clientRaw.slice(bAt, eAt + DRILL_END.length);
+      if (actualFrag !== expectedFrag) {
+        errors.push("[build-sync] client.js embedded drill fragment is out of sync with lib/redteam/client.js; run `npm run build:client`");
+      }
+    }
+  } catch (err) {
+    errors.push(`[build-sync] check failed: ${String(err?.message || err)}`);
   }
 
   const prevDshHome = process.env.DSH_HOME;

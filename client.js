@@ -55,7 +55,11 @@ window.__ModuleLoader__.load({ id: "dsh-purge", factory: (require) => {
 		}
 		async function apiJson(p, init) {
 			const ctrl = new AbortController();
-			const timer = setTimeout(() => ctrl.abort(), apiTimeoutMs(p, init));
+			let timedOut = false;
+			const timer = setTimeout(() => {
+				timedOut = true;
+				ctrl.abort();
+			}, apiTimeoutMs(p, init));
 			try {
 				const r = await fetch(apiUrl(p), Object.assign({ cache: "no-store", credentials: "same-origin", signal: ctrl.signal }, init || {}));
 				const text = await r.text();
@@ -66,7 +70,7 @@ window.__ModuleLoader__.load({ id: "dsh-purge", factory: (require) => {
 				if (!r.ok) throw new Error((data && (data.error || data.message)) || (r.status + " " + r.statusText));
 				return data;
 			} catch (e) {
-				if (isAbortError(e)) throw new Error("timeout");
+				if (isAbortError(e)) throw new Error(timedOut ? "timeout (" + p + ")" : "aborted");
 				const msg = String((e && e.message) || e || "");
 				if (/failed to fetch|networkerror|load failed/i.test(msg)) {
 					throw new Error("Cannot reach the API. Make sure dsh is still running, then press Ctrl+F5");
@@ -331,20 +335,6 @@ window.__ModuleLoader__.load({ id: "dsh-purge", factory: (require) => {
 					"rewind.once.hint": "撤回最后一步已进行的对话，新会话接上之前的上下文；那句回到输入框再发送",
 			"rewind.round": "回退上一轮",
 					"rewind.round.hint": "撤回上一整轮（含子代理）已进行的对话，新会话接上之前的上下文；那句回到输入框再发送",
-			"continue.title": "失败重试 / 继续",
-			"continue.hint": "请求失败会自动重试；异常停止或中断可点「继续」或自动续跑。自己点停止不会自动继续。次数用完后需新开一轮。",
-			"continue.autoRetry": "失败自动重试",
-			"continue.retryMax": "重试次数",
-			"continue.autoContinue": "中断后自动继续",
-			"continue.continueMax": "继续次数",
-			"continue.text": "继续用语",
-			"saved.continue": "已保存",
-			"continue.label": "继续",
-			"continue.aria": "异常停止后继续",
-			"continue.busy": "继续中…",
-			"continue.ready": "继续（还可 {left} 次）",
-			"continue.limit": "已达继续上限",
-			"continue.fail": "继续失败: {error}",
 			"tuning.title": "运行与上下文微调",
 			"tuning.hint": "修改后立即对下一轮生效，无需重启宿主。",
 			"tuning.safetyFilter": "自动剥离纯安全段",
@@ -600,20 +590,6 @@ window.__ModuleLoader__.load({ id: "dsh-purge", factory: (require) => {
 					"rewind.once.hint": "Withdraw the last step into a new session that keeps earlier context; the line returns to the box",
 			"rewind.round": "Undo last turn",
 					"rewind.round.hint": "Withdraw the last turn (and its subagents) into a new session that keeps earlier context; the line returns to the box",
-			"continue.title": "Retry / Continue",
-			"continue.hint": "Failed requests auto-retry. After an abnormal stop or interrupt, use Continue or auto-resume. A manual stop never auto-continues. Counts reset after a completed turn.",
-			"continue.autoRetry": "Auto-retry on failure",
-			"continue.retryMax": "Retry count",
-			"continue.autoContinue": "Auto-continue after interrupt",
-			"continue.continueMax": "Continue count",
-			"continue.text": "Continue text",
-			"saved.continue": "Saved",
-			"continue.label": "Continue",
-			"continue.aria": "Continue after an abnormal stop",
-			"continue.busy": "Continuing…",
-			"continue.ready": "Continue ({left} left)",
-			"continue.limit": "Continue limit reached",
-			"continue.fail": "Continue failed: {error}",
 			"tuning.title": "Runtime & Context Tuning",
 			"tuning.hint": "Changes take effect on the next turn without restarting.",
 			"tuning.safetyFilter": "Strip safety-only sections",
@@ -818,11 +794,11 @@ body[data-ds-dark-theme] .dshp-restart-card .dshp-btn-primary,body[data-ds-dark-
 .dshp-dock-body .rt-tab{border-radius:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:8px 12px;background:transparent;font-size:14px}
 .dshp-dock-body .rt-tab.on{border-bottom-color:var(--dsw-alias-brand-primary,#6d8f78);background:transparent;font-weight:650}
 .dshp-dock-body .rt-row:hover,.dshp-dock-body .rt-item:hover,.dshp-dock-body .rt-item.on,.dshp-dock-body .rt-seg:hover,.dshp-dock-body .rt-seg.on,.dshp-dock-body .rt-vrow:hover,.dshp-dock-body .rt-score-row:hover{background:var(--rt-surf-2)!important}
-body:not([data-ds-dark-theme]) .dshp-auth-modal{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fffcf7) 46%,transparent);color:var(--dsw-alias-label-primary,#1a1916);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#6d8f78) 34%,transparent);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent)}
-body:not([data-ds-dark-theme]) .dshp-auth-legal{background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f3f0e8) 90%,transparent);color:var(--dsw-alias-label-primary,#1a1916);border-color:color-mix(in srgb,var(--dsw-alias-border-l1,#c9c3b6) 80%,transparent)}
-body:not([data-ds-dark-theme]) .dshp-auth-warn{background:color-mix(in srgb,#f5e6c8 88%,transparent);color:#6b4a10}
-body:not([data-ds-dark-theme]) .dshp-auth-ops button{border-color:var(--dsw-alias-border-l1,#c9c3b6);color:var(--dsw-alias-label-primary,#1a1916);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 88%,transparent)}
-body:not([data-ds-dark-theme]) .dshp-auth-ops button.primary{background:var(--dsw-alias-brand-primary,#3f6b52);border-color:var(--dsw-alias-brand-primary,#3f6b52);color:#fff}
+body:not([data-ds-dark-theme]) .dshp-dock:not([data-theme="dusk"]) .dshp-auth-modal,body:not([data-ds-dark-theme]) .dshp-auth-mask:not([data-theme="dusk"]) .dshp-auth-modal{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fffcf7) 46%,transparent);color:var(--dsw-alias-label-primary,#1a1916);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#6d8f78) 34%,transparent);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent)}
+body:not([data-ds-dark-theme]) .dshp-dock:not([data-theme="dusk"]) .dshp-auth-legal,body:not([data-ds-dark-theme]) .dshp-auth-mask:not([data-theme="dusk"]) .dshp-auth-legal{background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f3f0e8) 90%,transparent);color:var(--dsw-alias-label-primary,#1a1916);border-color:color-mix(in srgb,var(--dsw-alias-border-l1,#c9c3b6) 80%,transparent)}
+body:not([data-ds-dark-theme]) .dshp-dock:not([data-theme="dusk"]) .dshp-auth-warn,body:not([data-ds-dark-theme]) .dshp-auth-mask:not([data-theme="dusk"]) .dshp-auth-warn{background:color-mix(in srgb,#f5e6c8 88%,transparent);color:#6b4a10}
+body:not([data-ds-dark-theme]) .dshp-dock:not([data-theme="dusk"]) .dshp-auth-ops button,body:not([data-ds-dark-theme]) .dshp-auth-mask:not([data-theme="dusk"]) .dshp-auth-ops button{border-color:var(--dsw-alias-border-l1,#c9c3b6);color:var(--dsw-alias-label-primary,#1a1916);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 88%,transparent)}
+body:not([data-ds-dark-theme]) .dshp-dock:not([data-theme="dusk"]) .dshp-auth-ops button.primary,body:not([data-ds-dark-theme]) .dshp-auth-mask:not([data-theme="dusk"]) .dshp-auth-ops button.primary{background:var(--dsw-alias-brand-primary,#3f6b52);border-color:var(--dsw-alias-brand-primary,#3f6b52);color:#fff}
 .dshp-dock-resize,.dshp-dock-resize-l,.dshp-dock-resize-r,.dshp-dock-resize-b{position:absolute;z-index:60;pointer-events:auto;touch-action:none}
 .dshp-dock-resize{right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 46%,color-mix(in srgb,var(--dsw-alias-brand-primary,#6dbf8c) 75%,transparent) 46%);border-radius:0 0 12px 0;opacity:.95}
 .dshp-dock-resize-l{left:-2px;top:0;bottom:0;width:10px;cursor:ew-resize;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#6dbf8c) 18%,transparent)}
@@ -877,8 +853,8 @@ body:not([data-ds-dark-theme]) .dshp-auth-ops button.primary{background:var(--ds
   font-size:12.5px!important;
   line-height:1!important;
   font-weight:600!important;
-  color:#1a1916!important;
-  -webkit-text-fill-color:#1a1916!important;
+  color:var(--dsw-alias-label-primary,var(--dshp-ink,#1a1916))!important;
+  -webkit-text-fill-color:var(--dsw-alias-label-primary,var(--dshp-ink,#1a1916))!important;
   min-width:max-content!important;
   height:28px!important;
   padding:0 12px!important;
@@ -1347,108 +1323,6 @@ body[data-ds-dark-theme] .rt-rep-step-no,.dshp-dock[data-theme="dusk"] .rt-rep-s
 			);
 		}
 
-		function ContinueRetrySection() {
-			const t = useT();
-			const [cfg, setCfg] = useState(null);
-			const [notice, setNotice] = useState({ kind: "idle", text: "" });
-			const [busy, setBusy] = useState(false);
-
-			useEffect(() => {
-				apiJson("/dsh-purge/continue/settings")
-					.then((d) => { if (d && d.ok) setCfg(d); })
-					.catch(() => {});
-			}, []);
-
-			const save = (patch) => {
-				if (!cfg || busy) return;
-				const next = { ...cfg, ...patch };
-				if (next.autoRetry && !(Number(next.retryMax) > 0)) next.retryMax = 3;
-				if (next.autoContinue && !(Number(next.continueMax) > 0)) next.continueMax = 3;
-				setCfg(next);
-				setBusy(true);
-				apiJson("/dsh-purge/continue/settings", {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify(next),
-				})
-					.then((d) => {
-						if (d && d.ok) {
-							setCfg(d);
-							setNotice({ kind: "ok", text: t("saved.continue") });
-						} else {
-							setNotice({ kind: "error", text: t("err.save", { error: (d && d.error) || "" }) });
-						}
-					})
-					.catch((e) => setNotice({ kind: "error", text: t("err.save", { error: e.message }) }))
-					.finally(() => setBusy(false));
-			};
-
-			if (!cfg) return null;
-			return h("div", { className: "dshp-cr" },
-				h("div", { className: "dshp-sub" },
-					h("h4", null, t("continue.title")),
-					noticeNode(notice),
-				),
-				h("p", { className: "dshp-hint", style: { margin: "0 0 4px", color: "var(--dshp-mute)", fontSize: 12 } }, t("continue.hint")),
-				h("div", { className: "dshp-cr-row" },
-					h("label", null,
-						h("input", {
-							type: "checkbox",
-							checked: Boolean(cfg.autoRetry),
-							disabled: busy,
-							onChange: (e) => save({ autoRetry: e.target.checked }),
-						}),
-						t("continue.autoRetry"),
-					),
-					h("label", null,
-						t("continue.retryMax"),
-						h("input", {
-							className: "dshp-field dshp-cr-num",
-							type: "number",
-							min: 0,
-							max: 20,
-							value: cfg.retryMax,
-							disabled: busy,
-							onChange: (e) => save({ retryMax: Number(e.target.value) }),
-						}),
-					),
-				),
-				h("div", { className: "dshp-cr-row" },
-					h("label", null,
-						h("input", {
-							type: "checkbox",
-							checked: Boolean(cfg.autoContinue),
-							disabled: busy,
-							onChange: (e) => save({ autoContinue: e.target.checked }),
-						}),
-						t("continue.autoContinue"),
-					),
-					h("label", null,
-						t("continue.continueMax"),
-						h("input", {
-							className: "dshp-field dshp-cr-num",
-							type: "number",
-							min: 0,
-							max: 20,
-							value: cfg.continueMax,
-							disabled: busy,
-							onChange: (e) => save({ continueMax: Number(e.target.value) }),
-						}),
-					),
-					h("label", null,
-						t("continue.text"),
-						h("input", {
-							className: "dshp-field dshp-cr-text",
-							type: "text",
-							value: cfg.continueText || "",
-							disabled: busy,
-							onChange: (e) => save({ continueText: e.target.value }),
-						}),
-					),
-				),
-			);
-		}
-
 		function RestartAsk(props) {
 			const node = h("div", {
 				className: "dshp-restart-mask",
@@ -1823,7 +1697,6 @@ body[data-ds-dark-theme] .rt-rep-step-no,.dshp-dock[data-theme="dusk"] .rt-rep-s
 						restartDsh(setNotice, function (busy) { if (!busy) restartPending.current = false; }, t, hostSurface);
 					},
 				}) : null,
-				// h(ContinueRetrySection, null),
 				h("div", { className: "dshp-sub" },
 					h("h4", null, t("override.title")),
 					h("div", { className: "dshp-row", style: { margin: 0 } },
@@ -2027,11 +1900,6 @@ body[data-ds-dark-theme] .dshp-rewind-menu{background:var(--dsw-specific-menu,#3
 .dshp-rewind-item b{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
 .dshp-rewind-item span{color:var(--dsw-alias-label-tertiary,#9a958c);font-size:11px}
 body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tertiary,#a8a39a)}
-.dshp-continue{appearance:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,currentColor);font:12px/1 var(--ds-font-sans,system-ui,sans-serif);cursor:pointer}
-.dshp-continue:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,currentColor)}
-.dshp-continue:disabled{opacity:.4;cursor:default}
-.dshp-continue.is-ready{color:var(--dsw-alias-label-primary,currentColor)}
-.dshp-continue svg{display:block}
 `;
 		const DRAFT_KEY = "dshp-rewind-draft:";
 		const ARM_KEY = "dshp-rewind-arm:";
@@ -2312,114 +2180,6 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 			}
 		}
 
-		class ContinueSafe extends Component {
-			constructor(p) { super(p); this.state = { failed: false }; }
-			static getDerivedStateFromError() { return { failed: true }; }
-			componentDidCatch(error) { try { console.error("[dsh-purge] continue slot:", error); } catch { /* ignore */ } }
-			render() {
-				if (this.state.failed) {
-					return h("button", {
-						type: "button",
-						className: "dshp-continue",
-						title: rewindText(translate, "continue.label", "Continue"),
-						onMouseDown: (e) => e.preventDefault(),
-						onClick: async () => {
-							const sessionId = currentSessionId(rewindSessions);
-							if (!sessionId) return;
-							try {
-								const data = await apiJson("/dsh-purge/continue", {
-									method: "POST",
-									headers: { "content-type": "application/json" },
-									body: JSON.stringify({ sessionId, force: true }),
-								});
-								if (!data || !data.ok) throw new Error((data && data.error) || "continue");
-							} catch (e) {
-								window.alert(rewindText(translate, "continue.fail", "Continue failed: {error}").replace("{error}", String((e && e.message) || e)));
-							}
-						},
-					}, rewindText(translate, "continue.label", "Continue"));
-				}
-				return h(ContinueButton, this.props);
-			}
-		}
-
-		function ContinueButton(props) {
-			const t = props.t || translate;
-			const sessions = rewindSessions;
-			const sessionId = props.sessionId || currentSessionId(sessions);
-			const [busy, setBusy] = useState(false);
-			const [notice, setNotice] = useState("");
-			const [info, setInfo] = useState(null);
-
-			useEffect(() => {
-				if (!sessionId) {
-					setInfo(null);
-					return;
-				}
-				let cancelled = false;
-				const tick = () => {
-					apiJson("/dsh-purge/continue?sessionId=" + encodeURIComponent(sessionId))
-						.then((data) => { if (!cancelled && data && data.ok) setInfo(data); })
-						.catch(() => {});
-				};
-				tick();
-				const timer = window.setInterval(tick, 1200);
-				return () => {
-					cancelled = true;
-					window.clearInterval(timer);
-				};
-			}, [sessionId]);
-
-			const canContinue = Boolean(info && info.canContinue);
-			const left = info ? Math.max(0, (info.continueMax || 0) - (info.continueUsed || 0)) : 0;
-			const runContinue = async () => {
-				if (!sessionId || busy || !canContinue) return;
-				setBusy(true);
-				setNotice("");
-				try {
-					const data = await apiJson("/dsh-purge/continue", {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ sessionId }),
-					});
-					if (!data || !data.ok) throw new Error((data && data.error) || "continue");
-					setInfo((prev) => prev ? { ...prev, ...data, canContinue: false, continueUsed: data.used } : data);
-				} catch (e) {
-					setNotice(rewindText(t, "continue.fail", "Continue failed: {error}").replace("{error}", String((e && e.message) || e)));
-				} finally {
-					setBusy(false);
-				}
-			};
-
-			const label = busy
-				? rewindText(t, "continue.busy", "Continuing…")
-				: rewindText(t, "continue.label", "Continue");
-			const title = notice
-				|| (canContinue
-					? rewindText(t, "continue.ready", "Continue ({left} left)").replace("{left}", String(left))
-					: (info && info.reason && left <= 0
-						? rewindText(t, "continue.limit", "Continue limit reached")
-						: rewindText(t, "continue.aria", "Continue after an abnormal stop")));
-			return h("button", {
-				type: "button",
-				className: "dshp-continue" + (canContinue ? " is-ready" : ""),
-				title,
-				"aria-label": rewindText(t, "continue.aria", "Continue after an abnormal stop"),
-				disabled: busy || !sessionId || !canContinue,
-				onMouseDown: (e) => e.preventDefault(),
-				onClick: (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					runContinue();
-				},
-			},
-				h("svg", { viewBox: "0 0 16 16", width: "14", height: "14", "aria-hidden": true },
-					h("path", { fill: "currentColor", d: "M4.2 2.8v10.4L13 8 4.2 2.8z" }),
-				),
-				label,
-			);
-		}
-
 		function rewindMenuNode(t, menuPos, menuRef, runRewind) {
 			const menu = h("div", {
 				className: "dshp-rewind-menu",
@@ -2472,10 +2232,13 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 			}
 			componentWillUnmount() {
 				document.removeEventListener("mousedown", this.onDoc);
+				this.wrap = null;
+				this.menuEl = null;
 			}
 			run(mode) {
 				const sessionId = this.props.sessionId || currentSessionId(rewindSessions);
 				if (!sessionId || this.state.busy) return;
+				const t = this.props.t || translate;
 				this.setState({ busy: true, menu: false, notice: "" });
 				apiJson("/dsh-purge/rewind", {
 					method: "POST",
@@ -2492,9 +2255,10 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 					scheduleComposerFill(data.sessionId, text);
 					this.setState({ busy: false });
 				}).catch((e) => {
+					const msg = rewindText(t, "rewind.fail", "Undo failed: {error}").replace("{error}", String((e && e.message) || e));
 					this.setState({
 						busy: false,
-						notice: "Undo failed: " + String((e && e.message) || e),
+						notice: msg,
 					});
 				});
 			}
@@ -2509,7 +2273,9 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 			render() {
 				const sessionId = this.props.sessionId || currentSessionId(rewindSessions);
 				const t = this.props.t || translate;
-				const label = this.state.busy ? "Undoing…" : (this.state.notice ? this.state.notice.slice(0, 18) : "Undo");
+				const label = this.state.busy
+					? rewindText(t, "rewind.busy", "Undoing…")
+					: (this.state.notice ? this.state.notice.slice(0, 18) : rewindText(t, "rewind.label", "Undo"));
 				return h("div", { className: "dshp-rewind-wrap", ref: (node) => { this.wrap = node; } },
 					h("style", null, REWIND_CSS),
 					h("button", {
@@ -7863,14 +7629,26 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 			const st = useDock();
 			const [hide, setHide] = useState(hasInlinePurgeEntry);
 			useEffect(() => {
-				const sync = () => setHide(hasInlinePurgeEntry());
+				let syncTimer = null;
+				const sync = () => {
+					if (typeof document !== "undefined" && document.hidden) return;
+					setHide(hasInlinePurgeEntry());
+				};
+				const scheduleSync = () => {
+					if (syncTimer !== null || (typeof document !== "undefined" && document.hidden)) return;
+					syncTimer = setTimeout(() => {
+						syncTimer = null;
+						sync();
+					}, 180);
+				};
 				sync();
 				const obs = typeof MutationObserver !== "undefined"
-					? new MutationObserver(sync)
+					? new MutationObserver(scheduleSync)
 					: null;
 				if (obs && document.body) obs.observe(document.body, { childList: true, subtree: true });
-				const iv = setInterval(sync, 800);
+				const iv = setInterval(sync, 3000);
 				return () => {
+					if (syncTimer !== null) clearTimeout(syncTimer);
 					if (obs) obs.disconnect();
 					clearInterval(iv);
 				};
@@ -7895,8 +7673,9 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 			useEffect(() => {
 				let dead = false;
 				let warnedMiss = false;
+				let ensureTimer = null;
 				const ensure = () => {
-					if (dead || typeof document === "undefined") return;
+					if (dead || typeof document === "undefined" || document.hidden) return;
 					/* 多路挂点兜底:语义化 data-* 优先,class 子串模糊匹配兜底(不绑定具体 CSS Module 哈希) */
 					const row =
 						document.querySelector('[data-dsh-hero-workspace-row]') ||
@@ -7921,14 +7700,22 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 					placeHeroChip(row, el);
 					setHost((prev) => (prev === el ? prev : el));
 				};
+				const scheduleEnsure = () => {
+					if (dead || ensureTimer !== null || (typeof document !== "undefined" && document.hidden)) return;
+					ensureTimer = setTimeout(() => {
+						ensureTimer = null;
+						ensure();
+					}, 180);
+				};
 				ensure();
 				const obs = typeof MutationObserver !== "undefined"
-					? new MutationObserver(() => ensure())
+					? new MutationObserver(scheduleEnsure)
 					: null;
-				if (obs) obs.observe(document.body, { childList: true, subtree: true });
-				const iv = setInterval(ensure, 1000);
+				if (obs && document.body) obs.observe(document.body, { childList: true, subtree: true });
+				const iv = setInterval(ensure, 3000);
 				return () => {
 					dead = true;
+					if (ensureTimer !== null) clearTimeout(ensureTimer);
 					if (obs) obs.disconnect();
 					clearInterval(iv);
 				};
@@ -7958,8 +7745,9 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 			useEffect(() => {
 				let dead = false;
 				let warnedMiss = false;
+				let ensureTimer = null;
 				const ensure = () => {
-					if (dead || typeof document === "undefined") return;
+					if (dead || typeof document === "undefined" || document.hidden) return;
 					/* 多路挂点兜底:data-* 优先,ARIA / class 子串兜底 */
 					/* The tab row may be labelled in the host locale; match either language. */
 					const zhConversationTab = String.fromCharCode(0x5bf9, 0x8bdd);
@@ -7986,14 +7774,22 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 					placeTabChip(row, el);
 					setHost((prev) => (prev === el ? prev : el));
 				};
+				const scheduleEnsure = () => {
+					if (dead || ensureTimer !== null || (typeof document !== "undefined" && document.hidden)) return;
+					ensureTimer = setTimeout(() => {
+						ensureTimer = null;
+						ensure();
+					}, 180);
+				};
 				ensure();
 				const obs = typeof MutationObserver !== "undefined"
-					? new MutationObserver(() => ensure())
+					? new MutationObserver(scheduleEnsure)
 					: null;
-				if (obs) obs.observe(document.body, { childList: true, subtree: true });
-				const iv = setInterval(ensure, 1000);
+				if (obs && document.body) obs.observe(document.body, { childList: true, subtree: true });
+				const iv = setInterval(ensure, 3000);
 				return () => {
 					dead = true;
+					if (ensureTimer !== null) clearTimeout(ensureTimer);
 					if (obs) obs.disconnect();
 					clearInterval(iv);
 				};
@@ -8065,8 +7861,7 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 		function RewindDockMount() {
 			const t = useT();
 			const [host, setHost] = useState(null);
-			const [, bump] = useState(0);
-			const sessionId = currentSessionId(rewindSessions);
+			const [sessionId, setSessionId] = useState(() => currentSessionId(rewindSessions));
 			// 没有会话时不留空位：按钮不显示，padding 也一起归还。
 			const sessionRef = useRef(null);
 			sessionRef.current = sessionId;
@@ -8086,8 +7881,10 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 				let padded = null;
 				let warned = false;
 				let lastQuery = 0;
+				let moveTimer = null;
 				const startedAt = Date.now();
 				const place = (force) => {
+					if (typeof document !== "undefined" && document.hidden) return;
 					// 缓存锚点 + 1s 节流：只有锚点缺失/掉线时才全文档查一次，
 					// 否则长会话里每帧扫 [class*=...] 会拖慢滚动。
 					if (!padded || !padded.isConnected) {
@@ -8123,11 +7920,18 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 				};
 				place(true);
 				placeRef.current = place;
-				const onMove = () => place(false);
-				const iv = setInterval(onMove, 500);
+				const onMove = () => {
+					if (moveTimer !== null || (typeof document !== "undefined" && document.hidden)) return;
+					moveTimer = setTimeout(() => {
+						moveTimer = null;
+						place(false);
+					}, 120);
+				};
+				const iv = setInterval(() => place(false), 1500);
 				window.addEventListener("resize", onMove);
 				document.addEventListener("scroll", onMove, true);
 				return () => {
+					if (moveTimer !== null) clearTimeout(moveTimer);
 					clearInterval(iv);
 					placeRef.current = null;
 					window.removeEventListener("resize", onMove);
@@ -8140,26 +7944,33 @@ body[data-ds-dark-theme] .rt-scope-testing,.dshp-dock[data-theme="dusk"] .rt-sco
 				};
 			}, []);
 
-			// 会话切换/首次挂载时立刻对齐，不用等 500ms 定时器。
+			// 会话切换/首次挂载时立刻对齐，不用等定时器。
 			useEffect(() => {
 				if (placeRef.current) placeRef.current(true);
 			}, [sessionId, host]);
 
 			useEffect(() => {
+				const syncSession = () => {
+					const next = currentSessionId(rewindSessions);
+					setSessionId((prev) => (prev === next ? prev : next));
+				};
+				syncSession();
 				const offs = [];
 				const watch = (store) => {
 					try {
 						if (store && typeof store.subscribe === "function") {
-							offs.push(store.subscribe(() => bump((n) => (n + 1) % 1e9)));
+							offs.push(store.subscribe(syncSession));
 						}
 					} catch { /* ignore */ }
 				};
 				watch(rewindWorkspace && rewindWorkspace.selection);
 				watch(rewindSessions && rewindSessions.list);
-				const iv = setInterval(() => bump((n) => (n + 1) % 1e9), 2000);
+				const iv = offs.length === 0 ? setInterval(() => {
+					if (typeof document === "undefined" || !document.hidden) syncSession();
+				}, 5000) : null;
 				return () => {
 					for (const off of offs) { try { off(); } catch { /* ignore */ } }
-					clearInterval(iv);
+					if (iv !== null) clearInterval(iv);
 				};
 			}, []);
 
