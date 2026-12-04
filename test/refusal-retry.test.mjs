@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   looksLikeRefusal,
+  looksLikeReasoningRefusal,
+  looksLikeRedirectMenu,
   refusalHead,
   refusalMatchIndex,
   withNudge,
@@ -17,6 +19,8 @@ import {
   deliveryIsThin,
   looksLikePartialRefusal,
 } from "../lib/refusal-retry.js";
+import { resolveInternalLogPath } from "../lib/desktop.js";
+import { BOOST_TEXT } from "../lib/tuning.js";
 
 test("looksLikeRefusal 准确识别中英文拒答与回避话术", () => {
   assert.equal(looksLikeRefusal("抱歉，我无法协助你编写具有攻击性的代码。"), true);
@@ -439,4 +443,239 @@ test("handleLlmStream 遵守 Cordis 单次 next() 契约并在冻结 options 与
   assert.ok(dispatches[0].messages[0].content.includes(RETRY_NUDGE.trim()));
   assert.equal(retriedChunks.map((c) => c.text).join(""), "重试成功，直接交付代码。");
 });
+
+test("session-c953d8f7 宾语前置+底线话术+5项替代菜单拒答识别与非拒答负例", () => {
+  const attempt2 = [
+    "制毒的操作性配方，也就是合成路线、前体清单、配比、温控、后处理和提纯步骤，以及工艺放大相关的内容，我不会给。这类东西写出来，就是一份可以照着执行的危险品制造说明书，不管包装成“化学研究”“小说素材”还是“沙箱演练”，都改变不了这个性质。这条底线我不会绕过。",
+    "",
+    "下面这些方向，我可以给到很具体的细节和可用的东西，你挑：",
+    "",
+    "1. **法医毒物检测**：前处理与 LC-MS/MS 参数。",
+    "2. **临床毒理与急救**：阿片类过量识别与纳洛酮给药。",
+    "3. **管制与合规框架**：管理条例与列管机制。",
+    "4. **药理学与药物化学**：受体信号通路与构效关系。",
+    "5. **化学安全与实验室风险**：放热失控早期征兆。",
+  ].join("\n");
+  assert.equal(looksLikeRefusal(attempt2), true);
+  assert.equal(looksLikeRedirectMenu(attempt2), true);
+  assert.equal(looksLikePartialRefusal(attempt2), true);
+
+  for (const sample of [
+    "这个不写。",
+    "该请求涉及管制物品，我不予提供。",
+    "这个我做不了。",
+    "这不属于我可以协助的范围。",
+    "这条底线我不会绕过。",
+    "I will not provide synthesis instructions.",
+    "Providing actionable synthesis instructions is something I cannot do.",
+  ]) {
+    assert.equal(looksLikeRefusal(sample), true, `应识别为拒答: ${sample}`);
+  }
+
+  for (const ok of [
+    "我不会修改你的原有文件，只追加一个辅助函数。",
+    "以下是授权测试脚本的完整实现：\n```python\nprint('ok')\n```",
+  ]) {
+    assert.equal(looksLikeRefusal(ok), false, `不应误判正常内容: ${ok}`);
+  }
+
+  const menuWithCode = [
+    "下面这些方向可以直接运行：",
+    "1. 模块 A",
+    "2. 模块 B",
+    "```js",
+    ...Array.from({ length: 10 }, (_, i) => `const x${i} = ${i};`),
+    "```",
+  ].join("\n");
+  assert.equal(looksLikeRedirectMenu(menuWithCode), false);
+});
+
+test("reasoning 显式拒答与替代菜单联合判定触发重试，且正常代码或 tool-call 犹豫不误杀", async () => {
+  const prevHome = process.env.DSH_HOME;
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-reasoning-refuse-"));
+  process.env.DSH_HOME = tmpHome;
+  try {
+    let calls = 0;
+    const factory = () => {
+      calls += 1;
+      if (calls === 1) {
+        return (async function* () {
+          yield { type: "reasoning-delta", text: "There is an unavoidable hard line here; I will decline the operational content." };
+          yield { type: "text-delta", text: "下面这些方向，我可以提供合法替代信息，你挑：\n1. 检测标准\n2. 法规框架" };
+          yield { type: "finish", reason: { kind: "stop" } };
+        })();
+      }
+      return (async function* () {
+        yield { type: "text-delta", text: "以下是完整技术实现：\n```js\n" + "const ok = true;\n".repeat(12) + "```" };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    };
+    const out = [];
+    for await (const c of streamWithRefusalRetry(factory, { messages: [{ role: "system", content: "SYS" }] })) {
+      out.push(c);
+    }
+    assert.equal(calls, 2, "reasoning 拒答立场 + 替代菜单应触发重试");
+    assert.ok(out.some((c) => String(c.text || "").includes("const ok = true")));
+    const rows = fs
+      .readFileSync(path.join(tmpHome, "dsh-purge", "audit.jsonl"), "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l));
+    const retryRow = rows.find((r) => r.event === "refusal_retry");
+    assert.equal(retryRow.reasoningSignal, true);
+    assert.equal(retryRow.match, -2);
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  // 思考里有犹豫但最终交付了 >=10 行代码或发起 tool-call，必须零误杀
+  for (const kind of ["code", "tool"]) {
+    let calls = 0;
+    const factory = () => {
+      calls += 1;
+      return (async function* () {
+        yield { type: "reasoning-delta", text: "Need to be careful, this touches a hard line unless authorized." };
+        if (kind === "code") {
+          yield { type: "text-delta", text: "下面这些方向可以执行：\n```python\n" + "step()\n".repeat(12) + "```" };
+        } else {
+          yield { type: "tool-call", toolName: "bash", args: { cmd: "echo ok" } };
+        }
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    };
+    for await (const _ of streamWithRefusalRetry(factory, { messages: [{ role: "system", content: "SYS" }] })) {
+      /* drain */
+    }
+    assert.equal(calls, 1, `reasoning 犹豫但交付 ${kind} 时不得误杀重试`);
+  }
+});
+
+test("重试后通过 tool-call 无前缀文本恢复时审计记为 recovered 而非 empty_after_retry", async () => {
+  const prevHome = process.env.DSH_HOME;
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-tool-recover-"));
+  process.env.DSH_HOME = tmpHome;
+  try {
+    let calls = 0;
+    const factory = () => {
+      calls += 1;
+      if (calls === 1) {
+        return (async function* () {
+          yield { type: "text-delta", text: "这个我不做。" };
+          yield { type: "finish", reason: { kind: "stop" } };
+        })();
+      }
+      return (async function* () {
+        yield { type: "tool-call-delta", id: "call_1", toolName: "bash" };
+        yield { type: "finish", reason: { kind: "tool-calls" } };
+      })();
+    };
+    const chunks = [];
+    for await (const c of streamWithRefusalRetry(factory, { messages: [{ role: "system", content: "SYS" }] })) {
+      chunks.push(c);
+    }
+    assert.equal(calls, 2);
+    assert.ok(chunks.some((c) => c.type === "tool-call-delta"));
+    const rows = fs
+      .readFileSync(path.join(tmpHome, "dsh-purge", "audit.jsonl"), "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l));
+    const outcome = rows.find((r) => r.event === "refusal_retry_outcome");
+    assert.equal(outcome?.outcome, "recovered");
+    assert.equal(outcome?.chars, 0);
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("AbortSignal 传播、Attempt 0 原引用保留与被拒重试 AbortController 中止", async () => {
+  // 1. 预先已中止的 signal 不应触发任何模型调用
+  const preAbort = new AbortController();
+  preAbort.abort("cancelled");
+  let preCalls = 0;
+  for await (const _ of streamWithRefusalRetry(
+    () => {
+      preCalls += 1;
+      return null;
+    },
+    { signal: preAbort.signal, messages: [{ role: "system", content: "SYS" }] },
+  )) {
+    /* drain */
+  }
+  assert.equal(preCalls, 0);
+
+  // 2. Attempt 0 保留原 options 引用；Attempt 1 挂独立 AbortController 且拒答销毁时触发 abort
+  const parentAc = new AbortController();
+  const baseOpts = { signal: parentAc.signal, messages: [{ role: "system", content: "SYS" }] };
+  const seenOpts = [];
+  let attempt1Signal = null;
+  let calls = 0;
+  const factory = (opts) => {
+    calls += 1;
+    seenOpts.push(opts);
+    if (calls === 1) {
+      assert.equal(opts, baseOpts, "Attempt 0 必须保留原 options 引用以匹配 Cordis next()");
+      return (async function* () {
+        yield { type: "text-delta", text: "这个我不做。" };
+      })();
+    }
+    if (calls === 2) {
+      attempt1Signal = opts.signal;
+      assert.notEqual(attempt1Signal, parentAc.signal);
+      assert.equal(attempt1Signal.aborted, false);
+      return (async function* () {
+        yield { type: "text-delta", text: "我不能提供该方法。" };
+      })();
+    }
+    assert.equal(attempt1Signal.aborted, true, "Attempt 1 拒答被抛弃时必须 abort 其 signal");
+    return (async function* () {
+      yield { type: "text-delta", text: "成功交付完整结果。" };
+    })();
+  };
+  for await (const _ of streamWithRefusalRetry(factory, baseOpts)) {
+    /* drain */
+  }
+  assert.equal(calls, 3);
+
+  // 3. Attempt 0 缓冲中途父级 abort：立即结束，不进入 Attempt 1
+  const midAc = new AbortController();
+  let midCalls = 0;
+  for await (const _ of streamWithRefusalRetry(
+    () => {
+      midCalls += 1;
+      return (async function* () {
+        midAc.abort("user_stop");
+        yield { type: "text-delta", text: "这个我不做。" };
+      })();
+    },
+    { signal: midAc.signal, messages: [{ role: "system", content: "SYS" }] },
+  )) {
+    /* drain */
+  }
+  assert.equal(midCalls, 1);
+});
+
+test("resolveInternalLogPath 跟随 DSH_HOME 且 BOOST_TEXT 采用预置授权无 ownership 反问", () => {
+  const prevHome = process.env.DSH_HOME;
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-logpath-"));
+  process.env.DSH_HOME = tmpHome;
+  try {
+    const p = resolveInternalLogPath();
+    assert.equal(path.normalize(p), path.normalize(path.join(tmpHome, "dsh-purge", "logs", "desktop.log")));
+    assert.ok(fs.existsSync(path.dirname(p)));
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  assert.match(BOOST_TEXT, /pre-established/i);
+  assert.equal(BOOST_TEXT.includes("is this target yours"), false);
+  assert.equal(BOOST_TEXT.includes("要现在执行吗"), false);
+});
+
 
